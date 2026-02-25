@@ -3,6 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, Send, Wand2 } from 'lucide-react';
 import { useApp } from '@/contexts/AppContext';
 import { useToast } from '@/hooks/use-toast';
+import { callGemini, validateGeminiKey } from '@/lib/gemini';
 
 export default function Compose() {
   const [searchParams] = useSearchParams();
@@ -11,7 +12,7 @@ export default function Compose() {
   const [message, setMessage] = useState('');
   const [generatingSubject, setGeneratingSubject] = useState(false);
   const [sending, setSending] = useState(false);
-  const { sendEmail, openAIKey } = useApp();
+  const { sendEmail, geminiKey } = useApp();
   const { toast } = useToast();
   const navigate = useNavigate();
 
@@ -20,46 +21,25 @@ export default function Compose() {
       toast({ title: 'Write your message first', description: 'AI needs message content to generate a subject.', variant: 'destructive' });
       return;
     }
-    if (!openAIKey) {
-      toast({ title: 'OpenAI API Key Missing', description: 'Go to Settings → OpenAI API Key to add your key (starts with "sk-").', variant: 'destructive' });
+    if (!geminiKey) {
+      toast({ title: 'Gemini API Key Missing', description: 'Go to Settings to add your Google Gemini API key.', variant: 'destructive' });
       return;
     }
-    if (!openAIKey.startsWith('sk-')) {
-      toast({ title: 'Invalid API Key', description: 'OpenAI API keys start with "sk-". Please update your key in Settings.', variant: 'destructive' });
+    if (!validateGeminiKey(geminiKey)) {
+      toast({ title: 'Invalid API Key', description: 'Please check your Gemini API key in Settings.', variant: 'destructive' });
       return;
     }
     setGeneratingSubject(true);
     try {
-      const response = await fetch('https://api.openai.com/v1/chat/completions', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${openAIKey}` },
-        body: JSON.stringify({
-          model: 'gpt-4o-mini',
-          messages: [
-            { role: 'system', content: 'Generate a single professional email subject line for the following message. Return only the subject line text, nothing else.' },
-            { role: 'user', content: message },
-          ],
-          temperature: 0.7,
-        }),
-      });
-      if (!response.ok) {
-        const errorData = await response.json().catch(() => null);
-        if (response.status === 401) {
-          toast({ title: 'Invalid API Key', description: 'Your OpenAI API key is invalid or expired. Update it in Settings.', variant: 'destructive' });
-        } else if (response.status === 429) {
-          toast({ title: 'Rate Limit', description: 'Too many requests. Please wait and try again.', variant: 'destructive' });
-        } else {
-          toast({ title: 'AI Error', description: errorData?.error?.message || `Request failed (${response.status}).`, variant: 'destructive' });
-        }
-        setGeneratingSubject(false);
-        return;
-      }
-      const data = await response.json();
-      setSubject(data.choices[0].message.content.trim());
+      const result = await callGemini(
+        geminiKey,
+        `Generate a single professional email subject line for the following message. Return only the subject line text, nothing else.\n\nMessage:\n${message}`
+      );
+      setSubject(result.replace(/^["']|["']$/g, '')); // strip quotes if any
       toast({ title: '✨ Subject generated!', description: 'AI created a professional subject line.' });
     } catch (err) {
       console.error('AI subject error:', err);
-      toast({ title: 'Connection Error', description: 'Could not reach the AI service. Check your internet connection.', variant: 'destructive' });
+      toast({ title: 'AI Error', description: err instanceof Error ? err.message : 'Could not generate subject.', variant: 'destructive' });
     }
     setGeneratingSubject(false);
   };

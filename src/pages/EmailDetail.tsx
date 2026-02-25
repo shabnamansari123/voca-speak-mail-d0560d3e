@@ -8,11 +8,12 @@ import { useApp } from '@/contexts/AppContext';
 import { formatTimestamp } from '@/lib/mockData';
 import { useToast } from '@/hooks/use-toast';
 import VoiceCompose from '@/components/VoiceCompose';
+import { callGemini } from '@/lib/gemini';
 
 export default function EmailDetail() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
-  const { emails, markAsRead, deleteEmail, toggleImportant, moveToTrash, sendEmail, voiceSpeed, openAIKey, currentUser } = useApp();
+  const { emails, markAsRead, deleteEmail, toggleImportant, moveToTrash, sendEmail, voiceSpeed, geminiKey, currentUser } = useApp();
   const { toast } = useToast();
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [smartReplies, setSmartReplies] = useState<string[]>([]);
@@ -27,39 +28,41 @@ export default function EmailDetail() {
   }, [email?.id]);
 
   useEffect(() => {
-    if (email && openAIKey && !hasLoadedReplies.current) {
+    if (email && geminiKey && !hasLoadedReplies.current) {
       hasLoadedReplies.current = true;
       generateSmartReplies();
-    } else if (email && !openAIKey) {
+    } else if (email && !geminiKey) {
       setSmartReplies(['Thank you for your email.', "I'll review and get back to you.", 'Sounds good!']);
     }
-  }, [email?.id, openAIKey]);
+  }, [email?.id, geminiKey]);
 
   useEffect(() => {
     return () => { window.speechSynthesis.cancel(); };
   }, []);
 
   const generateSmartReplies = async () => {
-    if (!email || !openAIKey) return;
+    if (!email || !geminiKey) return;
     setLoadingReplies(true);
     try {
-      const response = await fetch('https://api.openai.com/v1/chat/completions', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${openAIKey}` },
-        body: JSON.stringify({
-          model: 'gpt-4o-mini',
-          messages: [
-            { role: 'system', content: 'Generate exactly 3 short, natural smart replies for this email. Return a JSON array of 3 strings only. Each reply should be 4-8 words.' },
-            { role: 'user', content: `Subject: ${email.subject}\n\n${email.message}` },
-          ],
-          temperature: 0.7,
-        }),
-      });
-      if (!response.ok) throw new Error('API error');
-      const data = await response.json();
-      const parsed = JSON.parse(data.choices[0].message.content);
-      if (Array.isArray(parsed)) setSmartReplies(parsed.slice(0, 3));
-    } catch {
+      const result = await callGemini(
+        geminiKey,
+        `Generate exactly 3 short, natural smart replies for this email. Return a JSON array of 3 strings only. Each reply should be 4-8 words.\n\nSubject: ${email.subject}\n\n${email.message}`
+      );
+      try {
+        // Try to extract JSON array from response
+        const jsonMatch = result.match(/\[[\s\S]*?\]/);
+        if (jsonMatch) {
+          const parsed = JSON.parse(jsonMatch[0]);
+          if (Array.isArray(parsed)) {
+            setSmartReplies(parsed.slice(0, 3));
+            setLoadingReplies(false);
+            return;
+          }
+        }
+      } catch { /* fallback below */ }
+      setSmartReplies(['Thank you for your email.', "I'll review and get back to you.", 'Sounds good!']);
+    } catch (err) {
+      console.error('Smart replies error:', err);
       setSmartReplies(['Thank you for your email.', "I'll review and get back to you.", 'Sounds good!']);
     }
     setLoadingReplies(false);

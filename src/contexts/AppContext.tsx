@@ -5,7 +5,7 @@ interface AppContextType {
   currentUser: User | null;
   emails: Email[];
   voiceSpeed: number;
-  openAIKey: string;
+  geminiKey: string;
   login: (email: string, password: string) => boolean;
   signup: (fullName: string, email: string, password: string) => boolean;
   logout: () => void;
@@ -15,7 +15,7 @@ interface AppContextType {
   toggleImportant: (id: string) => void;
   moveToTrash: (id: string) => void;
   setVoiceSpeed: (speed: number) => void;
-  setOpenAIKey: (key: string) => void;
+  setGeminiKey: (key: string) => void;
   getInboxEmails: () => Email[];
   getSentEmails: () => Email[];
   getDraftEmails: () => Email[];
@@ -33,7 +33,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [users, setUsers] = useState<User[]>(DEMO_USERS);
   const [emails, setEmails] = useState<Email[]>([]);
   const [voiceSpeed, setVoiceSpeedState] = useState(1);
-  const [openAIKey, setOpenAIKeyState] = useState('');
+  const [geminiKey, setGeminiKeyState] = useState('');
 
   // Load persisted state
   useEffect(() => {
@@ -49,7 +49,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         setUsers(parsed.users || DEMO_USERS);
         setEmails(parsed.emails || DEMO_EMAILS);
         setVoiceSpeedState(parsed.voiceSpeed || 1);
-        setOpenAIKeyState(parsed.openAIKey || '');
+        setGeminiKeyState(parsed.geminiKey || parsed.openAIKey || '');
       } else {
         setEmails(DEMO_EMAILS);
       }
@@ -68,14 +68,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         users,
         emails,
         voiceSpeed,
-        openAIKey,
+        geminiKey,
       };
       localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
     }, 300);
     return () => {
       if (persistTimeoutRef.current) clearTimeout(persistTimeoutRef.current);
     };
-  }, [currentUser, users, emails, voiceSpeed, openAIKey]);
+  }, [currentUser, users, emails, voiceSpeed, geminiKey]);
 
   const login = useCallback((email: string, password: string): boolean => {
     const user = users.find(
@@ -159,8 +159,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setVoiceSpeedState(speed);
   }, []);
 
-  const setOpenAIKey = useCallback((key: string) => {
-    setOpenAIKeyState(key);
+  const setGeminiKey = useCallback((key: string) => {
+    setGeminiKeyState(key);
   }, []);
 
   const updateProfile = useCallback((fullName: string, email: string) => {
@@ -196,10 +196,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   return (
     <AppContext.Provider value={{
-      currentUser, emails, voiceSpeed, openAIKey,
+      currentUser, emails, voiceSpeed, geminiKey,
       login, signup, logout, sendEmail, deleteEmail,
       markAsRead, toggleImportant, moveToTrash,
-      setVoiceSpeed, setOpenAIKey, updateProfile,
+      setVoiceSpeed, setGeminiKey, updateProfile,
       getInboxEmails, getSentEmails, getDraftEmails, getSpamEmails, getTrashEmails,
     }}>
       {children}
