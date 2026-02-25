@@ -21,7 +21,11 @@ export default function Compose() {
       return;
     }
     if (!openAIKey) {
-      toast({ title: 'OpenAI API Key Missing', description: 'Add your API key in Settings to use AI features.', variant: 'destructive' });
+      toast({ title: 'OpenAI API Key Missing', description: 'Go to Settings → OpenAI API Key to add your key (starts with "sk-").', variant: 'destructive' });
+      return;
+    }
+    if (!openAIKey.startsWith('sk-')) {
+      toast({ title: 'Invalid API Key', description: 'OpenAI API keys start with "sk-". Please update your key in Settings.', variant: 'destructive' });
       return;
     }
     setGeneratingSubject(true);
@@ -38,12 +42,24 @@ export default function Compose() {
           temperature: 0.7,
         }),
       });
-      if (!response.ok) throw new Error('API error');
+      if (!response.ok) {
+        const errorData = await response.json().catch(() => null);
+        if (response.status === 401) {
+          toast({ title: 'Invalid API Key', description: 'Your OpenAI API key is invalid or expired. Update it in Settings.', variant: 'destructive' });
+        } else if (response.status === 429) {
+          toast({ title: 'Rate Limit', description: 'Too many requests. Please wait and try again.', variant: 'destructive' });
+        } else {
+          toast({ title: 'AI Error', description: errorData?.error?.message || `Request failed (${response.status}).`, variant: 'destructive' });
+        }
+        setGeneratingSubject(false);
+        return;
+      }
       const data = await response.json();
       setSubject(data.choices[0].message.content.trim());
       toast({ title: '✨ Subject generated!', description: 'AI created a professional subject line.' });
-    } catch {
-      toast({ title: 'AI service unavailable', description: 'Please check your API key and try again.', variant: 'destructive' });
+    } catch (err) {
+      console.error('AI subject error:', err);
+      toast({ title: 'Connection Error', description: 'Could not reach the AI service. Check your internet connection.', variant: 'destructive' });
     }
     setGeneratingSubject(false);
   };

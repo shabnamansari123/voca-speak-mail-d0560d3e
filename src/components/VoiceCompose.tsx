@@ -37,6 +37,8 @@ export default function VoiceCompose({ isOpen, onClose, prefillTo }: VoiceCompos
   const [sending, setSending] = useState(false);
   const [micError, setMicError] = useState('');
   const recognitionRef = useRef<SpeechRecognitionType | null>(null);
+  const isListeningRef = useRef(false);
+  const finalTranscriptRef = useRef('');
   const { sendEmail, openAIKey } = useApp();
   const { toast } = useToast();
 
@@ -50,12 +52,15 @@ export default function VoiceCompose({ isOpen, onClose, prefillTo }: VoiceCompos
       setTranscript('');
       setSubject('');
       setMicError('');
+      finalTranscriptRef.current = '';
       if (!prefillTo) setTo('');
     }
   }, [isOpen]);
 
   const stopListening = useCallback(() => {
+    isListeningRef.current = false;
     if (recognitionRef.current) {
+      recognitionRef.current.onend = null;
       recognitionRef.current.stop();
       recognitionRef.current = null;
     }
@@ -69,39 +74,89 @@ export default function VoiceCompose({ isOpen, onClose, prefillTo }: VoiceCompos
       return;
     }
 
-    const recognition = new SR();
-    recognition.continuous = true;
-    recognition.interimResults = true;
-    recognition.lang = 'en-US';
+    // Request mic permission first
+    navigator.mediaDevices.getUserMedia({ audio: true })
+      .then(() => {
+        setMicError('');
+        finalTranscriptRef.current = transcript; // preserve existing text
 
-    recognition.onstart = () => setIsListening(true);
-    recognition.onresult = (event) => {
-      let final = '';
-      let interim = '';
-      for (let i = 0; i < event.results.length; i++) {
-        if (event.results[i].isFinal) {
-          final += event.results[i][0].transcript;
-        } else {
-          interim += event.results[i][0].transcript;
+        const recognition = new SR();
+        recognition.continuous = true;
+        recognition.interimResults = true;
+        recognition.lang = 'en-US';
+
+        recognition.onstart = () => {
+          setIsListening(true);
+          isListeningRef.current = true;
+        };
+
+        recognition.onresult = (event) => {
+          let finalText = finalTranscriptRef.current;
+          let interimText = '';
+          for (let i = 0; i < event.results.length; i++) {
+            const result = event.results[i];
+            if (result.isFinal) {
+              finalText += result[0].transcript;
+            } else {
+              interimText += result[0].transcript;
+            }
+          }
+          finalTranscriptRef.current = finalText;
+          setTranscript(finalText + interimText);
+        };
+
+        recognition.onerror = (event) => {
+          console.error('Speech recognition error:', event.error);
+          if (event.error === 'not-allowed') {
+            setMicError('Microphone access denied. Please allow mic permission in your browser settings and try again.');
+            isListeningRef.current = false;
+            setIsListening(false);
+          } else if (event.error === 'no-speech') {
+            // No speech detected — will auto-restart via onend
+            console.log('No speech detected, waiting...');
+          } else if (event.error === 'network') {
+            setMicError('Network error during speech recognition. Please check your connection.');
+            isListeningRef.current = false;
+            setIsListening(false);
+          } else if (event.error === 'aborted') {
+            // User or system aborted, don't restart
+          } else {
+            toast({
+              title: 'Speech recognition error',
+              description: `Error: ${event.error}. Please try again.`,
+              variant: 'destructive',
+            });
+          }
+        };
+
+        // Auto-restart when browser stops (silence timeout ~5-10s)
+        recognition.onend = () => {
+          if (isListeningRef.current) {
+            console.log('Speech recognition ended, auto-restarting...');
+            try {
+              recognition.start();
+            } catch {
+              // If restart fails, stop gracefully
+              isListeningRef.current = false;
+              setIsListening(false);
+            }
+          } else {
+            setIsListening(false);
+          }
+        };
+
+        recognitionRef.current = recognition;
+        try {
+          recognition.start();
+        } catch {
+          setMicError('Could not start microphone. Please try again.');
         }
-      }
-      setTranscript(final + interim);
-    };
-    recognition.onerror = (event) => {
-      if (event.error === 'not-allowed') {
-        setMicError('Microphone access denied. Please allow mic permission and try again.');
-      }
-      stopListening();
-    };
-    recognition.onend = () => setIsListening(false);
-
-    recognitionRef.current = recognition;
-    try {
-      recognition.start();
-    } catch {
-      setMicError('Could not start microphone. Please try again.');
-    }
-  }, [stopListening]);
+      })
+      .catch((err) => {
+        console.error('Microphone access denied:', err);
+        setMicError('Microphone access denied. Please enable microphone permission in your browser settings.');
+      });
+  }, [stopListening, transcript, toast]);
 
   const toggleListening = () => {
     if (isListening) stopListening();
@@ -111,7 +166,11 @@ export default function VoiceCompose({ isOpen, onClose, prefillTo }: VoiceCompos
   const handleAIImprove = async () => {
     if (!transcript.trim()) return;
     if (!openAIKey) {
-      toast({ title: 'OpenAI API Key Missing', description: 'Add your API key in Settings to use AI features.', variant: 'destructive' });
+      toast({ title: 'OpenAI API Key Missing', description: 'Go to Settings → OpenAI API Key to add your key. You need a valid key starting with "sk-".', variant: 'destructive' });
+      return;
+    }
+    if (!openAIKey.startsWith('sk-')) {
+      toast({ title: 'Invalid API Key Format', description: 'OpenAI API keys start with "sk-". Please check your key in Settings.', variant: 'destructive' });
       return;
     }
     setImproving(true);
@@ -134,15 +193,35 @@ export default function VoiceCompose({ isOpen, onClose, prefillTo }: VoiceCompos
           temperature: 0.7,
         }),
       });
-      if (!response.ok) throw new Error('API error');
+      if (!response.ok) {
+        const errorData = await response.json().catch(() => null);
+        if (response.status === 401) {
+          toast({ title: 'Invalid API Key', description: 'Your OpenAI API key is invalid or expired. Please update it in Settings.', variant: 'destructive' });
+        } else if (response.status === 429) {
+          toast({ title: 'Rate Limit Exceeded', description: 'Too many requests. Please wait a moment and try again.', variant: 'destructive' });
+        } else if (response.status === 402 || response.status === 403) {
+          toast({ title: 'API Access Error', description: 'Your OpenAI account may have insufficient credits or permissions.', variant: 'destructive' });
+        } else {
+          toast({ title: 'AI Service Error', description: errorData?.error?.message || `Request failed (${response.status}). Please try again.`, variant: 'destructive' });
+        }
+        setImproving(false);
+        return;
+      }
       const data = await response.json();
       const content = data.choices[0].message.content;
-      const parsed = JSON.parse(content);
-      if (parsed.improved) setTranscript(parsed.improved);
-      if (parsed.subject) setSubject(parsed.subject);
-      toast({ title: '✨ AI improved your message!', description: 'Subject and message updated.' });
-    } catch {
-      toast({ title: 'AI service unavailable', description: 'Please check your API key and try again.', variant: 'destructive' });
+      try {
+        const parsed = JSON.parse(content);
+        if (parsed.improved) setTranscript(parsed.improved);
+        if (parsed.subject) setSubject(parsed.subject);
+        toast({ title: '✨ AI improved your message!', description: 'Subject and message updated.' });
+      } catch {
+        // If JSON parse fails, use the raw content as improved message
+        setTranscript(content);
+        toast({ title: '✨ AI improved your message!', description: 'Message has been polished.' });
+      }
+    } catch (err) {
+      console.error('AI improve error:', err);
+      toast({ title: 'Connection Error', description: 'Could not reach the AI service. Please check your internet connection.', variant: 'destructive' });
     }
     setImproving(false);
   };
