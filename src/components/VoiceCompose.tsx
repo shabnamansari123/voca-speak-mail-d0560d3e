@@ -2,6 +2,7 @@ import { useState, useEffect, useRef, useCallback } from 'react';
 import { X, Mic, MicOff, Send, Wand2, User } from 'lucide-react';
 import { useApp } from '@/contexts/AppContext';
 import { useToast } from '@/hooks/use-toast';
+import { callGemini, validateGeminiKey } from '@/lib/gemini';
 
 interface VoiceComposeProps {
   isOpen: boolean;
@@ -39,7 +40,7 @@ export default function VoiceCompose({ isOpen, onClose, prefillTo }: VoiceCompos
   const recognitionRef = useRef<SpeechRecognitionType | null>(null);
   const isListeningRef = useRef(false);
   const finalTranscriptRef = useRef('');
-  const { sendEmail, openAIKey } = useApp();
+  const { sendEmail, geminiKey } = useApp();
   const { toast } = useToast();
 
   useEffect(() => {
@@ -165,63 +166,38 @@ export default function VoiceCompose({ isOpen, onClose, prefillTo }: VoiceCompos
 
   const handleAIImprove = async () => {
     if (!transcript.trim()) return;
-    if (!openAIKey) {
-      toast({ title: 'OpenAI API Key Missing', description: 'Go to Settings → OpenAI API Key to add your key. You need a valid key starting with "sk-".', variant: 'destructive' });
+    if (!geminiKey) {
+      toast({ title: 'Gemini API Key Missing', description: 'Go to Settings to add your Google Gemini API key.', variant: 'destructive' });
       return;
     }
-    if (!openAIKey.startsWith('sk-')) {
-      toast({ title: 'Invalid API Key Format', description: 'OpenAI API keys start with "sk-". Please check your key in Settings.', variant: 'destructive' });
+    if (!validateGeminiKey(geminiKey)) {
+      toast({ title: 'Invalid API Key', description: 'Please check your Gemini API key in Settings.', variant: 'destructive' });
       return;
     }
     setImproving(true);
     try {
-      const response = await fetch('https://api.openai.com/v1/chat/completions', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${openAIKey}`,
-        },
-        body: JSON.stringify({
-          model: 'gpt-4o-mini',
-          messages: [
-            {
-              role: 'system',
-              content: 'You are an email writing assistant. Given a rough voice transcript, return a JSON object with two keys: "improved" (the polished email message) and "subject" (a professional 1-line subject). Return only valid JSON, nothing else.',
-            },
-            { role: 'user', content: `Voice transcript: "${transcript}"` },
-          ],
-          temperature: 0.7,
-        }),
-      });
-      if (!response.ok) {
-        const errorData = await response.json().catch(() => null);
-        if (response.status === 401) {
-          toast({ title: 'Invalid API Key', description: 'Your OpenAI API key is invalid or expired. Please update it in Settings.', variant: 'destructive' });
-        } else if (response.status === 429) {
-          toast({ title: 'Rate Limit Exceeded', description: 'Too many requests. Please wait a moment and try again.', variant: 'destructive' });
-        } else if (response.status === 402 || response.status === 403) {
-          toast({ title: 'API Access Error', description: 'Your OpenAI account may have insufficient credits or permissions.', variant: 'destructive' });
-        } else {
-          toast({ title: 'AI Service Error', description: errorData?.error?.message || `Request failed (${response.status}). Please try again.`, variant: 'destructive' });
-        }
-        setImproving(false);
-        return;
-      }
-      const data = await response.json();
-      const content = data.choices[0].message.content;
+      const result = await callGemini(
+        geminiKey,
+        `You are an email writing assistant. Given a rough voice transcript, return a JSON object with two keys: "improved" (the polished email message) and "subject" (a professional 1-line subject). Return only valid JSON, nothing else.\n\nVoice transcript: "${transcript}"`
+      );
       try {
-        const parsed = JSON.parse(content);
-        if (parsed.improved) setTranscript(parsed.improved);
-        if (parsed.subject) setSubject(parsed.subject);
-        toast({ title: '✨ AI improved your message!', description: 'Subject and message updated.' });
+        const jsonMatch = result.match(/\{[\s\S]*\}/);
+        if (jsonMatch) {
+          const parsed = JSON.parse(jsonMatch[0]);
+          if (parsed.improved) setTranscript(parsed.improved);
+          if (parsed.subject) setSubject(parsed.subject);
+          toast({ title: '✨ AI improved your message!', description: 'Subject and message updated.' });
+        } else {
+          setTranscript(result);
+          toast({ title: '✨ AI improved your message!', description: 'Message has been polished.' });
+        }
       } catch {
-        // If JSON parse fails, use the raw content as improved message
-        setTranscript(content);
+        setTranscript(result);
         toast({ title: '✨ AI improved your message!', description: 'Message has been polished.' });
       }
     } catch (err) {
       console.error('AI improve error:', err);
-      toast({ title: 'Connection Error', description: 'Could not reach the AI service. Please check your internet connection.', variant: 'destructive' });
+      toast({ title: 'AI Error', description: err instanceof Error ? err.message : 'Could not improve message.', variant: 'destructive' });
     }
     setImproving(false);
   };
