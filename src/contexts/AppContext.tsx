@@ -58,16 +58,23 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  // Persist state
+  // Persist state (debounced to avoid excessive writes)
+  const persistTimeoutRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => {
-    const state = {
-      currentUserId: currentUser?.id || null,
-      users,
-      emails,
-      voiceSpeed,
-      openAIKey,
+    if (persistTimeoutRef.current) clearTimeout(persistTimeoutRef.current);
+    persistTimeoutRef.current = setTimeout(() => {
+      const state = {
+        currentUserId: currentUser?.id || null,
+        users,
+        emails,
+        voiceSpeed,
+        openAIKey,
+      };
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    }, 300);
+    return () => {
+      if (persistTimeoutRef.current) clearTimeout(persistTimeoutRef.current);
     };
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
   }, [currentUser, users, emails, voiceSpeed, openAIKey]);
 
   const login = useCallback((email: string, password: string): boolean => {
